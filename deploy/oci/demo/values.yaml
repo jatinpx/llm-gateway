@@ -1,0 +1,34 @@
+# Temporary overlay for recording a demo on the cluster. Apply on top of the live
+# release; undo with `helm rollback`. It uses an in-cluster Redis so load tests
+# don't eat a managed Redis quota, and adds a flaky mock upstream to show fallback.
+#
+#   helm upgrade llm-gateway deploy/helm/llm-gateway -n llm-gateway --reuse-values \
+#     -f deploy/oci/demo/values.yaml --set secrets.LOAD_API_KEY=<random key> --wait
+redis:
+  enabled: true
+  persistence: {enabled: false}
+  # The usage stream and dedupe keys grow with every request. At 256Mi a load
+  # test OOM-kills Redis and the gateways turn unready. Keep runs to ~3 minutes.
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+config:
+  providers:
+    - {name: mock, type: mock, mock_latency: 50ms}
+    - {name: mock-flaky, type: mock, mock_latency: 30ms, mock_failure_rate: 0.3}
+  models:
+    - name: fast
+      targets: [{provider: mock, model: mock-fast, input_price_per_1m: 0.15, output_price_per_1m: 0.60}]
+    - name: resilient # flaky upstream first, healthy one as fallback
+      targets:
+        - {provider: mock-flaky, model: mock-flaky, input_price_per_1m: 0.10, output_price_per_1m: 0.40}
+        - {provider: mock, model: mock-fast, input_price_per_1m: 0.15, output_price_per_1m: 0.60}
+  tenants:
+    - id: demo
+      api_keys: ["${DEMO_API_KEY}"]
+      requests_per_minute: 120
+      tokens_per_minute: 100000
+      monthly_budget_usd: 5
+    - id: loadtest # no limits
+      api_keys: ["${LOAD_API_KEY}"]

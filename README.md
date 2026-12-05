@@ -78,6 +78,25 @@ Both binaries ship in one distroless, non-root, multi-arch image.
 - `X-Request-ID` propagation, structured JSON logs, `/healthz` and `/readyz`. On shutdown, readiness turns false first (`drain_delay`), in-flight streams drain, then usage events and spans are flushed.
 - Pooled HTTP transport with HTTP/2. No client-wide timeouts (they would cut long streams); deadlines travel on the request context.
 
+## Demo: running on Oracle Kubernetes Engine
+
+Deployed in December 2026 to an OKE Basic cluster with two Arm nodes (2 OCPU / 12 GB each), behind ingress-nginx with a Let's Encrypt certificate.
+
+![Grafana dashboard during a three-minute load test on OKE](docs/evidence/grafana-load.png)
+
+A three-minute load test from inside the cluster, against **mock upstreams** (so spend is simulated):
+
+| Traffic | Requests | Throughput | p50 | p95 | p99 | Non-200 |
+|---|---|---|---|---|---|---|
+| Streaming, first upstream failing 30% of calls (40 clients) | 91,884 | 510 req/s | 66 ms | 156 ms | 263 ms | 0 |
+| Non-streaming, repeated prompt, so cache-heavy (20 clients) | 228,618 | 1,270 req/s | 12 ms | 41 ms | 70 ms | 0 |
+
+- The HPA scaled the gateway from 2 to 6 pods under load.
+- A rolling restart under light traffic completed with 62 of 62 requests succeeding.
+- Raw output: [deployment evidence](docs/evidence/oke-2026-12-04.md).
+
+**What load testing found:** with the bundled Redis limited to 256 Mi, a longer run OOM-killed it, because the usage stream and dedupe keys grow with request volume. Gateways then failed readiness and the public endpoint returned 503 until the release was rolled back. The run above used a 1 Gi limit. Bounding that memory is open work.
+
 ## Benchmarks
 
 Measured on a single Windows laptop, with the gateway, mock upstreams (fixed 20 ms latency) and the load generator all on the same machine, 200 concurrent clients for 15 s:
