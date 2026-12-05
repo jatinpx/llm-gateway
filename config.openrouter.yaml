@@ -1,0 +1,34 @@
+# Small real-model demo, run locally: free OpenRouter models, no cost.
+# Needs OPENROUTER_API_KEY. See scripts/openrouter-demo.ps1.
+server:
+  addr: "127.0.0.1:18090"
+  admin_addr: "127.0.0.1:18091"
+  upstream_timeout: 90s
+  attempt_timeout: 45s
+
+cache: {enabled: true, ttl: 10m}
+circuit_breaker: {failure_threshold: 5, cooldown: 30s}
+usage: {sink: log}
+
+providers:
+  - {name: openrouter, type: openai, base_url: https://openrouter.ai/api/v1, api_key: "${OPENROUTER_API_KEY}"}
+  # Always fails, to show fallback onto a real model.
+  - {name: broken, type: mock, mock_latency: 20ms, mock_failure_rate: 1}
+
+# Only ":free" model ids. Free models are rate limited and change over time:
+# check https://openrouter.ai/models if one stops working.
+models:
+  - name: chat
+    targets:
+      - {provider: openrouter, model: "google/gemma-4-26b-a4b-it:free"}
+      - {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
+  - name: resilient
+    targets:
+      - {provider: broken, model: always-down}
+      - {provider: openrouter, model: "google/gemma-4-26b-a4b-it:free"}
+      - {provider: openrouter, model: "nvidia/nemotron-3.5-lightning:free"}
+
+tenants:
+  - id: local-demo
+    api_keys: ["sk-local-demo"] # only valid on this loopback-only instance
+    requests_per_minute: 15 # stay under OpenRouter's free limit of 20
